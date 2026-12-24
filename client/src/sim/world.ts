@@ -14,7 +14,7 @@ import {
 import { mulberry32, nextRandom } from './rng';
 import type { Terrain } from './terrain';
 import { BLASTS, useWeapons, type Blast, type Melee, type WeaponContext, type WeaponId } from './weapons';
-import { createWorm, NO_INPUT, stepWorm, type Worm, type WormInput } from './worm';
+import { aimAtPoint, createWorm, NO_INPUT, stepWorm, type Worm, type WormInput } from './worm';
 
 /**
  * Everything that happened during a tick that the outside world (renderer now, network later)
@@ -141,7 +141,10 @@ export class World implements ProjectileContext, WeaponContext {
     if (pet) {
       if (input.fire) triggerProjectile(pet, this);
       else steerProjectile(pet, (input.right ? 1 : 0) - (input.left ? 1 : 0));
-    } else if (active) useWeapons(active, input, this, canFire, canUse);
+    } else if (active) {
+      aimAtPoint(active, input); // first, so a shot goes where the mouse is now
+      useWeapons(active, input, this, canFire, canUse);
+    }
 
     for (const worm of this.worms) {
       if (!worm.alive) continue;

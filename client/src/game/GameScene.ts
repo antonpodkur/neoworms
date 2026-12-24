@@ -17,6 +17,7 @@ import {
   type OnlineStart,
 } from '../net/OnlineSession';
 import { BackdropView } from './BackdropView';
+import { CONTROLS, currentControls } from './controls';
 import { DEPTH } from './depth';
 import { floatingText, splash, teleportFlash, tracer } from './effects';
 import { Explosions } from './explosions';
@@ -101,6 +102,10 @@ export class GameScene extends Phaser.Scene {
   private picked: WeaponId | null = null;
   /** Where the map was clicked for an air strike, waiting for the next simulation tick. */
   private pickedTarget: { x: number; y: number } | null = null;
+  /** Mouse controls: letter keys held down (by position, so any keyboard layout works). */
+  private readonly heldKeys = new Set<string>();
+  /** Mouse controls: the point on the map being aimed at; it stays put while panning. */
+  private aimPoint: { x: number; y: number } | null = null;
   private accumulator = 0;
   private followActive = true;
   /** Online: events since the last frame we sent. */
@@ -133,6 +138,8 @@ export class GameScene extends Phaser.Scene {
     this.pressed = noPresses();
     this.picked = null;
     this.pickedTarget = null;
+    this.heldKeys.clear();
+    this.aimPoint = null;
     this.accumulator = 0;
     this.followActive = true;
     this.unsentEvents = [];
@@ -411,6 +418,7 @@ export class GameScene extends Phaser.Scene {
     else {
       kb.disableGlobalCapture();
       kb.resetKeys();
+      this.heldKeys.clear();
     }
   }
 
@@ -434,12 +442,15 @@ export class GameScene extends Phaser.Scene {
     this.pickedTarget = null;
     // While the weapon menu is open the keys drive the menu, not the worm.
     if (this.weaponPanel.isOpen) return { ...NO_INPUT, select };
+    const mouse = currentControls() === 'mouse';
+    const held = this.heldKeys;
     const input: WormInput = {
-      left: c.left.isDown,
-      right: c.right.isDown,
-      up: c.up.isDown,
-      down: c.down.isDown,
-      fireHeld: c.space.isDown,
+      left: mouse ? held.has('KeyA') : c.left.isDown,
+      right: mouse ? held.has('KeyD') : c.right.isDown,
+      up: mouse ? held.has('KeyW') : c.up.isDown,
+      down: mouse ? held.has('KeyS') : c.down.isDown,
+      fireHeld: mouse ? this.input.activePointer.leftButtonDown() : c.space.isDown,
+      aimAt: mouse ? this.mouseAim() : null,
       ...this.pressed,
       select,
       target,
@@ -447,6 +458,16 @@ export class GameScene extends Phaser.Scene {
     this.pressed = noPresses();
     if (input.left || input.right || input.up || input.down) this.followActive = true;
     return input;
+  }
+
+  /** Where the mouse points on the map, worked out every tick: the camera moves under it. */
+  private mouseAim(): { x: number; y: number } {
+    const p = this.input.activePointer;
+    if (!this.aimPoint || !isPanning(p)) {
+      const { x, y } = this.cameras.main.getWorldPoint(p.x, p.y);
+      this.aimPoint = { x, y };
+    }
+    return this.aimPoint;
   }
 
   private handleEvents(events: MatchEvent[]): void {
@@ -553,8 +574,9 @@ export class GameScene extends Phaser.Scene {
     const kb = this.input.keyboard!;
     this.cursors = kb.createCursorKeys();
     kb.addCapture(['ENTER', 'BACKSPACE', 'TAB', 'SPACE', 'SHIFT', ...QUICK_SELECT.map((q) => q.key)].join(','));
-    // WR's controls: Left Shift jumps (tap twice to flip), Space fires, Right Shift opens the
+    // Classic is WR's controls: Left Shift jumps (tap twice to flip), Space fires, Right Shift opens the
     // weapon panel, Enter is AltFire (drop from the rope), Tab is Toggle, 1–5 set the fuse.
+    // Mouse: WASD moves, the mouse aims and fires, Space jumps, E opens the panel, Q is Toggle, F AltFire.
     this.setKeyboard(true);
     const onPress = (key: string, action: () => void) =>
       kb.on(`keydown-${key}`, (e: KeyboardEvent) => {
@@ -565,16 +587,44 @@ export class GameScene extends Phaser.Scene {
       this.followActive = true;
     };
     const panel = this.weaponPanel;
-    onPress('ENTER', () => (panel.isOpen ? panel.choose() : press('altFire')()));
-    onPress('SPACE', () => (panel.isOpen ? panel.choose() : press('fire')()));
+    const mouse = () => currentControls() === 'mouse';
+    onPress('ENTER', () => {
+      if (panel.isOpen) panel.choose();
+      else if (!mouse()) press('altFire')();
+    });
+    onPress('SPACE', () => {
+      if (panel.isOpen) panel.choose();
+      // With the mouse Space jumps, and jumps off the rope too.
+      else press(mouse() && !this.match.activeWorm?.rope ? 'jump' : 'fire')();
+    });
     onPress('BACKSPACE', press('backflip'));
-    onPress('TAB', press('toggle'));
+    const toggle = () => {
+      const worm = this.controlledWorm();
+      // With the mouse a click fires a homing missile once it has a target; Toggle moves the target.
+      if (mouse() && worm && WEAPONS[worm.weapon].needsTarget) this.pickTarget(this.input.activePointer);
+      else press('toggle')();
+    };
+    onPress('TAB', toggle);
     // Phaser's SHIFT key doesn't tell left from right; the browser event does.
     kb.on('keydown', (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (mouse()) {
+        if (e.ctrlKey || e.metaKey) return; // a browser shortcut
+        this.heldKeys.add(e.code);
+        const step = PANEL_STEPS[e.code];
+        if (panel.isOpen && step) panel.move(step[0], step[1]);
+        else if (e.code === 'KeyE') this.toggleWeaponPanel();
+        else if (e.code === 'KeyQ') toggle();
+        else if (e.code === 'KeyF') press('altFire')();
+        return;
+      }
       if (e.code === 'ShiftLeft') press('jump')();
       else if (e.code === 'ShiftRight') this.toggleWeaponPanel();
     });
+    kb.on('keyup', (e: KeyboardEvent) => this.heldKeys.delete(e.code));
+    const releaseKeys = () => this.heldKeys.clear();
+    this.game.events.on(Phaser.Core.Events.BLUR, releaseKeys);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.game.events.off(Phaser.Core.Events.BLUR, releaseKeys));
     (['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE'] as const).forEach((key, i) =>
       onPress(key, () => {
         this.pressed.fuse = i + 1;
@@ -600,23 +650,32 @@ export class GameScene extends Phaser.Scene {
 
     this.input.mouse?.disableContextMenu();
     // Air strike, teleport, girder: a left click on the map uses it there; it also sets the homing missile's target.
+    // With the mouse controls it fires everything else.
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (mouse()) {
+        if (p.button !== 0 || isPanning(p) || panel.isOpen || this.setup.isOpen) return;
+        const worm = this.controlledWorm();
+        if (!worm) return;
+        const { use, needsTarget } = WEAPONS[worm.weapon];
+        const onRope = worm.rope || worm.ropeChain; // the rope comes first, whatever is selected
+        const places = use === 'strike' || use === 'target' || (needsTarget && !worm.marker);
+        if (places && !onRope) this.pickTarget(p);
+        else press('fire')();
+        return;
+      }
       if (!p.leftButtonDown() || p.event.altKey || this.weaponPanel.isOpen) return;
       const worm = this.match.activeWorm;
       const mine = !this.online || this.isRunningGame();
       const spec = worm && WEAPONS[worm.weapon];
       if (!worm || !mine || !spec || (spec.use !== 'strike' && spec.use !== 'target' && !spec.needsTarget)) return;
-      const at = this.cameras.main.getWorldPoint(p.x, p.y);
-      this.pickedTarget = { x: Math.round(at.x), y: Math.round(at.y) };
-      this.followActive = true;
+      this.pickTarget(p);
     });
     // A right click (not a drag, that pans) opens and closes the weapon panel, as in Worms.
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
       if (p.rightButtonReleased() && p.getDistance() < 6) this.toggleWeaponPanel();
     });
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      const panning = p.rightButtonDown() || p.middleButtonDown() || (p.leftButtonDown() && p.event.altKey);
-      if (!panning) return;
+      if (!isPanning(p)) return;
       const cam = this.cameras.main;
       cam.scrollX -= (p.x - p.prevPosition.x) / cam.zoom;
       cam.scrollY -= (p.y - p.prevPosition.y) / cam.zoom;
@@ -635,6 +694,13 @@ export class GameScene extends Phaser.Scene {
       cam.scrollX = anchor.x - cam.width / 2 - (p.x - cam.width / 2) / zoom;
       cam.scrollY = anchor.y - cam.height / 2 - (p.y - cam.height / 2) / zoom;
     });
+  }
+
+  /** Uses the selected weapon on this spot of the map (air strike, teleport...) on the next tick. */
+  private pickTarget(p: Phaser.Input.Pointer): void {
+    const at = this.cameras.main.getWorldPoint(p.x, p.y);
+    this.pickedTarget = { x: Math.round(at.x), y: Math.round(at.y) };
+    this.followActive = true;
   }
 
   /** What the team whose turn it is has of a weapon. */
@@ -703,7 +769,11 @@ export class GameScene extends Phaser.Scene {
     if (use === 'target') return this.drawPlacement(g, worm);
     if (use === 'self') return;
     if (worm.marker && WEAPONS[worm.weapon].needsTarget) this.drawMarker(g, worm.marker.x, worm.marker.y, time);
-    const cx = view.x + Math.cos(worm.aim) * worm.facing * AIM_DISTANCE;
+    // Walking away from the mouse, the worm looks ahead, but a click still shoots at the mouse.
+    const mine = !this.online || this.isRunningGame();
+    const atMouse = currentControls() === 'mouse' && mine && this.aimPoint;
+    const side = atMouse ? Math.sign(atMouse.x - worm.x) || worm.facing : worm.facing;
+    const cx = view.x + Math.cos(worm.aim) * side * AIM_DISTANCE;
     const cy = view.y - Math.sin(worm.aim) * AIM_DISTANCE;
     g.lineStyle(2, 0xff3b3b, 1);
     g.strokeCircle(cx, cy, 5);
@@ -712,7 +782,7 @@ export class GameScene extends Phaser.Scene {
 
     if (worm.charge === null) return;
     // Power bar: grows from the worm toward the crosshair, yellow to red.
-    const dx = Math.cos(worm.aim) * worm.facing;
+    const dx = Math.cos(worm.aim) * side;
     const dy = -Math.sin(worm.aim);
     const segments = Math.ceil(worm.charge * POWER_SEGMENTS);
     for (let i = 0; i < segments; i++) {
@@ -860,17 +930,26 @@ function noPresses() {
   return { jump: false, backflip: false, fire: false, toggle: false, altFire: false, fuse: null as number | null };
 }
 
+/** Mouse controls: WASD moves around the weapon panel while it's open. */
+const PANEL_STEPS: Record<string, [number, number]> = { KeyW: [0, -1], KeyA: [-1, 0], KeyS: [0, 1], KeyD: [1, 0] };
+
+/** Dragging the camera: with the right or middle button, or Alt and the left one. */
+function isPanning(p: Phaser.Input.Pointer): boolean {
+  return p.rightButtonDown() || p.middleButtonDown() || (p.leftButtonDown() && !!p.event?.altKey);
+}
+
 function weaponLabel(worm: Worm, status: WeaponStatus): string {
   const weapon = WEAPONS[worm.weapon];
+  const { fire, toggle } = CONTROLS[currentControls()];
   const ammo = status.ammo === null ? '' : ` ×${status.ammo}`;
   if (weapon.hasFuse) return `${weapon.name}${ammo} (${worm.fuse} s)`;
   if (worm.jetpack !== null) return `Jet Pack (fuel ${worm.jetpack.toFixed(1)} s)`;
-  if (worm.weapon === 'girder') return `${weapon.name}${ammo} (click the map, Tab turns it)`;
+  if (worm.weapon === 'girder') return `${weapon.name}${ammo} (click the map, ${toggle} turns it)`;
   if (weapon.use === 'strike' || weapon.use === 'target') return `${weapon.name}${ammo} (click the map)`;
-  if (worm.weapon === 'wormSelect') return `${weapon.name}${ammo} (Space, Tab, Space)`;
-  if (weapon.needsTarget) return `${weapon.name}${ammo} (${worm.marker ? 'Space to fire' : 'click the target'})`;
-  if (worm.gun && worm.gun.bullets === 0) return `${weapon.name} (Space: next shot)`;
-  if (weapon.remote) return `${weapon.name}${ammo} (Space again sets it off${worm.weapon === 'superSheep' ? ' / takes off' : ''})`;
+  if (worm.weapon === 'wormSelect') return `${weapon.name}${ammo} (${fire}, ${toggle}, ${fire})`;
+  if (weapon.needsTarget) return `${weapon.name}${ammo} (${worm.marker ? `${fire} to fire` : 'click the target'})`;
+  if (worm.gun && worm.gun.bullets === 0) return `${weapon.name} (${fire}: next shot)`;
+  if (weapon.remote) return `${weapon.name}${ammo} (${fire} again sets it off${worm.weapon === 'superSheep' ? ' / takes off' : ''})`;
   return `${weapon.name}${ammo}`;
 }
 
