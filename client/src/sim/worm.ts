@@ -27,6 +27,8 @@ export interface WormInput {
   select: WeaponId | null;
   /** The map was clicked this tick here: an air strike, a teleport, a girder or a homing missile goes there. */
   target: Vec2 | null;
+  /** Mouse controls: aim at this point on the map, whatever ↑ ↓ do. null: aim with the keys. */
+  aimAt: Vec2 | null;
 }
 
 export const NO_INPUT: WormInput = {
@@ -43,6 +45,7 @@ export const NO_INPUT: WormInput = {
   fuse: null,
   select: null,
   target: null,
+  aimAt: null,
 };
 
 export interface Worm {
@@ -150,7 +153,9 @@ export function stepWorm(worm: Worm, input: WormInput, terrain: Terrain, wind = 
   }
   if (worm.jetpack !== null) return flyJetpack(worm, input, terrain);
 
-  if (worm.ropeChain) aimRopeInAir(worm, input);
+  if (input.aimAt) {
+    // Already aimed by aimAtPoint, before the weapons fired.
+  } else if (worm.ropeChain) aimRopeInAir(worm, input);
   else {
     // Like WR, the rope only aims at the upper half: from straight ahead up to straight up.
     const lowest = worm.weapon === 'rope' ? 0 : -Math.PI / 2;
@@ -179,6 +184,22 @@ export function stepWorm(worm: Worm, input: WormInput, terrain: Terrain, wind = 
   }
 
   return worm.grounded ? 0 : fly(worm, input, terrain, wind);
+}
+
+/**
+ * Mouse controls: aims straight at `input.aimAt`, the rope too (none of WR's limits on it).
+ * The worm turns to face the point when it's standing, shooting or between rope shots; while
+ * it walks or jumps the movement keys decide, and the aim is mirrored to the side it faces.
+ */
+export function aimAtPoint(worm: Worm, input: WormInput): void {
+  if (!input.aimAt || worm.rope || worm.kamikaze || worm.knocked || worm.slide !== 0) return;
+  const dx = input.aimAt.x - worm.x;
+  const dy = input.aimAt.y - worm.y;
+  if (Math.hypot(dx, dy) < 1) return; // no direction to speak of
+  const shooting = input.fire || worm.charge !== null || worm.gun !== null;
+  const standing = worm.grounded && !worm.pendingJump && input.left === input.right;
+  if (dx !== 0 && (shooting || standing || worm.ropeChain)) worm.facing = dx < 0 ? -1 : 1;
+  worm.aim = Math.atan2(-dy, Math.abs(dx));
 }
 
 /**

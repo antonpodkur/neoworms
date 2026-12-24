@@ -2,6 +2,7 @@ import { MAX_PLAYERS } from '../../../shared/relay';
 import { DEFAULT_SETTINGS, type MatchSettings } from '../sim/match';
 import { SCHEMES, type SchemeId } from '../sim/weapons';
 import type { OnlineSession } from '../net/OnlineSession';
+import { CONTROLS, currentControls, setControls, type ControlsId } from './controls';
 import { MAP_GROUPS, type MapEntry } from './maps';
 import { teamColorCss } from './WormView';
 
@@ -99,8 +100,13 @@ export class SetupScreen {
           <button class="tab${this.tab === 'local' ? ' active' : ''}" data-tab="local">This computer</button>
           <button class="tab${this.tab === 'online' ? ' active' : ''}" data-tab="online">Online</button>
         </div>
+        <label class="field">Your controls<select class="controls">${Object.entries(CONTROLS)
+          .map(([id, c]) => `<option value="${id}"${id === currentControls() ? ' selected' : ''}>${escape(c.name)}</option>`)
+          .join('')}</select></label>
         <div class="body"></div>
       </div>`;
+    const controls = this.root.querySelector<HTMLSelectElement>('.controls')!;
+    controls.addEventListener('change', () => setControls(controls.value as ControlsId));
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('.tab')) {
       button.disabled = !!this.session && button.dataset.tab === 'local';
       button.addEventListener('click', () => {

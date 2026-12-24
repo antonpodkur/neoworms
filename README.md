@@ -48,6 +48,28 @@ Other scripts: `npm test` (simulation tests), `npm run typecheck`, `npm run buil
 
 ## Controls
 
+Two sets, picked under **Your controls** in the menu (Esc during a match). The choice is
+saved in the browser; online, each player has their own.
+
+### Modern (WASD + mouse)
+
+| Key | Action |
+|---|---|
+| A D | walk; steer the jump, parachute or sheep; swing on the rope |
+| W S | climb / descend on the rope; W: jet pack up |
+| Mouse | aim, the rope too: any direction, standing or in the air |
+| Left click | fire the selected weapon (hold to charge), shoot the rope / let go; Air Strike, Teleport, Girder: use it there |
+| Left click with the Homing Missile | first click sets the target, then hold to fire; Q moves the target |
+| Space | jump (tap twice quickly: backflip); on the rope: let go |
+| Right click / E | weapon panel (WASD or mouse to choose) |
+| Q / Tab | Toggle |
+| F on the rope, parachute or jet pack | AltFire |
+
+The other keys (fuse, Quick Select, zoom, pan, menus) are the same as below. A standing worm faces
+the mouse, so that's also the way it jumps unless A or D is held.
+
+### Classic (arrows + Space)
+
 Worms Revolution's PC defaults.
 
 | Key | Action |

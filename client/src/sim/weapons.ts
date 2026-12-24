@@ -600,7 +600,7 @@ function swing(worm: Worm, melee: Melee, ctx: WeaponContext): void {
 function fireGun(worm: Worm, input: WormInput, ctx: WeaponContext, canFire: boolean): void {
   const gun = worm.gun!;
   const spec = GUNS[worm.weapon as keyof typeof GUNS];
-  if (input.left !== input.right) worm.facing = input.left ? -1 : 1;
+  if (!input.aimAt && input.left !== input.right) worm.facing = input.left ? -1 : 1;
   if (!worm.grounded) return finishGun(worm, ctx);
   if (gun.bullets === 0) {
     if (!input.fire || !canFire) return;
